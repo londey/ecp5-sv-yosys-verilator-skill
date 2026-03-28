@@ -131,13 +131,16 @@ always_ff @(posedge clk_b) dout_b <= mem_r[addr_b];
 `endif
 ```
 
-### PDPW16KD Instantiation (512x32 SDP-Wide)
+### PDPW16KD — 36-bit Read (512×32 Symmetric)
+
+Write and read both use 9-bit addresses (512 entries).
+All 36 DO outputs are connected; parity bits (DO35:DO32) left unconnected if unused.
 
 ```systemverilog
 `ifdef SYNTHESIS
 PDPW16KD #(
   .DATA_WIDTH_W(36),      // Write port: always 36 in Yosys flow
-  .DATA_WIDTH_R(18),      // Read port: 9, 18, or 36 (asymmetric allowed)
+  .DATA_WIDTH_R(36),      // Read port: 36-bit (symmetric with write)
   .REGMODE("NOREG"),
   .RESETMODE("SYNC"),
   .GSR("ENABLED"),
@@ -145,9 +148,11 @@ PDPW16KD #(
   .CSDECODE_W("0b000"),
   .CSDECODE_R("0b000")
 ) pdpw_i (
-  // Write port A: 9-bit address (512 entries at 36-bit width)
-  .CLKW(clk_w), .CEW(1'b1), .RSTW(rst), .WEW(we),
+  // Write port: 9-bit address (512 entries at 36-bit width)
+  // CEW gates writes (no separate WEW in Yosys); BE0-3 enable byte lanes
+  .CLKW(clk_w), .CEW(we),
   .CSW0(1'b0),.CSW1(1'b0),.CSW2(1'b0),
+  .BE3(1'b1),.BE2(1'b1),.BE1(1'b1),.BE0(1'b1),
   .ADW8(waddr[8]),.ADW7(waddr[7]),.ADW6(waddr[6]),.ADW5(waddr[5]),
   .ADW4(waddr[4]),.ADW3(waddr[3]),.ADW2(waddr[2]),.ADW1(waddr[1]),.ADW0(waddr[0]),
   // 36-bit write data: DI35:DI32=parity, DI31:DI0=data
@@ -160,14 +165,18 @@ PDPW16KD #(
   .DI11(din[11]),.DI10(din[10]),.DI9(din[9]),.DI8(din[8]),
   .DI7(din[7]),.DI6(din[6]),.DI5(din[5]),.DI4(din[4]),
   .DI3(din[3]),.DI2(din[2]),.DI1(din[1]),.DI0(din[0]),
-  // Read port B: 10-bit addr for DATA_WIDTH_R=18 (1K entries)
-  .CLKR(clk_r),.CER(1'b1),.OCER(1'b1),.RSTR(rst),
+  // Read port: 9-bit addr for DATA_WIDTH_R=36 (512 entries, symmetric)
+  .CLKR(clk_r),.CER(1'b1),.OCER(1'b1),.RST(rst),
   .CSR0(1'b0),.CSR1(1'b0),.CSR2(1'b0),
-  .ADR13(raddr[9]),.ADR12(raddr[8]),.ADR11(raddr[7]),.ADR10(raddr[6]),
-  .ADR9(raddr[5]),.ADR8(raddr[4]),.ADR7(raddr[3]),.ADR6(raddr[2]),
-  .ADR5(raddr[1]),.ADR4(raddr[0]),
-  .ADR3(1'b0),.ADR2(1'b0),.ADR1(1'b0),.ADR0(1'b0),
-  .DO17(),.DO16(),
+  .ADR13(raddr[8]),.ADR12(raddr[7]),.ADR11(raddr[6]),.ADR10(raddr[5]),
+  .ADR9(raddr[4]),.ADR8(raddr[3]),.ADR7(raddr[2]),.ADR6(raddr[1]),
+  .ADR5(raddr[0]),
+  .ADR4(1'b0),.ADR3(1'b0),.ADR2(1'b0),.ADR1(1'b0),.ADR0(1'b0),
+  .DO35(),.DO34(),.DO33(),.DO32(),  // parity — leave unconnected
+  .DO31(dout[31]),.DO30(dout[30]),.DO29(dout[29]),.DO28(dout[28]),
+  .DO27(dout[27]),.DO26(dout[26]),.DO25(dout[25]),.DO24(dout[24]),
+  .DO23(dout[23]),.DO22(dout[22]),.DO21(dout[21]),.DO20(dout[20]),
+  .DO19(dout[19]),.DO18(dout[18]),.DO17(dout[17]),.DO16(dout[16]),
   .DO15(dout[15]),.DO14(dout[14]),.DO13(dout[13]),.DO12(dout[12]),
   .DO11(dout[11]),.DO10(dout[10]),.DO9(dout[9]),.DO8(dout[8]),
   .DO7(dout[7]),.DO6(dout[6]),.DO5(dout[5]),.DO4(dout[4]),
@@ -176,7 +185,63 @@ PDPW16KD #(
 `else
 logic [31:0] mem_r [0:511];
 always_ff @(posedge clk_w) if (we) mem_r[waddr] <= din;
-always_ff @(posedge clk_r) dout <= mem_r[raddr[8:1]]; // adjust for asymmetric width
+always_ff @(posedge clk_r) dout <= mem_r[raddr];
+`endif
+```
+
+### PDPW16KD — 18-bit Read (1K×16 Asymmetric)
+
+Write uses 9-bit address (512×36), read uses 10-bit address (1024×18).
+Each 36-bit write word maps to two 18-bit read words (16 data + 2 parity each).
+DO35:DO18 are unused in 18-bit mode.
+
+```systemverilog
+`ifdef SYNTHESIS
+PDPW16KD #(
+  .DATA_WIDTH_W(36),      // Write port: always 36 in Yosys flow
+  .DATA_WIDTH_R(18),      // Read port: 18-bit (asymmetric)
+  .REGMODE("NOREG"),
+  .RESETMODE("SYNC"),
+  .GSR("ENABLED"),
+  .INIT_DATA("STATIC"),
+  .CSDECODE_W("0b000"),
+  .CSDECODE_R("0b000")
+) pdpw_i (
+  // Write port: 9-bit address (512 entries at 36-bit width)
+  // CEW gates writes (no separate WEW in Yosys); BE0-3 enable byte lanes
+  .CLKW(clk_w), .CEW(we),
+  .CSW0(1'b0),.CSW1(1'b0),.CSW2(1'b0),
+  .BE3(1'b1),.BE2(1'b1),.BE1(1'b1),.BE0(1'b1),
+  .ADW8(waddr[8]),.ADW7(waddr[7]),.ADW6(waddr[6]),.ADW5(waddr[5]),
+  .ADW4(waddr[4]),.ADW3(waddr[3]),.ADW2(waddr[2]),.ADW1(waddr[1]),.ADW0(waddr[0]),
+  // 36-bit write data: DI35:DI32=parity, DI31:DI0=data
+  .DI35(1'b0),.DI34(1'b0),.DI33(1'b0),.DI32(1'b0),
+  .DI31(din[31]),.DI30(din[30]),.DI29(din[29]),.DI28(din[28]),
+  .DI27(din[27]),.DI26(din[26]),.DI25(din[25]),.DI24(din[24]),
+  .DI23(din[23]),.DI22(din[22]),.DI21(din[21]),.DI20(din[20]),
+  .DI19(din[19]),.DI18(din[18]),.DI17(din[17]),.DI16(din[16]),
+  .DI15(din[15]),.DI14(din[14]),.DI13(din[13]),.DI12(din[12]),
+  .DI11(din[11]),.DI10(din[10]),.DI9(din[9]),.DI8(din[8]),
+  .DI7(din[7]),.DI6(din[6]),.DI5(din[5]),.DI4(din[4]),
+  .DI3(din[3]),.DI2(din[2]),.DI1(din[1]),.DI0(din[0]),
+  // Read port: 10-bit addr for DATA_WIDTH_R=18 (1K entries)
+  .CLKR(clk_r),.CER(1'b1),.OCER(1'b1),.RST(rst),
+  .CSR0(1'b0),.CSR1(1'b0),.CSR2(1'b0),
+  .ADR13(raddr[9]),.ADR12(raddr[8]),.ADR11(raddr[7]),.ADR10(raddr[6]),
+  .ADR9(raddr[5]),.ADR8(raddr[4]),.ADR7(raddr[3]),.ADR6(raddr[2]),
+  .ADR5(raddr[1]),.ADR4(raddr[0]),
+  .ADR3(1'b0),.ADR2(1'b0),.ADR1(1'b0),.ADR0(1'b0),
+  .DO17(),.DO16(),  // parity — leave unconnected
+  .DO15(dout[15]),.DO14(dout[14]),.DO13(dout[13]),.DO12(dout[12]),
+  .DO11(dout[11]),.DO10(dout[10]),.DO9(dout[9]),.DO8(dout[8]),
+  .DO7(dout[7]),.DO6(dout[6]),.DO5(dout[5]),.DO4(dout[4]),
+  .DO3(dout[3]),.DO2(dout[2]),.DO1(dout[1]),.DO0(dout[0])
+);
+`else
+logic [31:0] mem_r [0:511];
+always_ff @(posedge clk_w) if (we) mem_r[waddr] <= din;
+always_ff @(posedge clk_r) dout <= raddr[0] ? mem_r[raddr[9:1]][31:16]
+                                             : mem_r[raddr[9:1]][15:0];
 `endif
 ```
 

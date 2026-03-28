@@ -361,71 +361,93 @@ endmodule
 // ============================================================
 // PDPW16KD — Pseudo Dual-Port Wide RAM (512 x 36 SDP mode)
 // Write port: 36-bit wide (32 data + 4 parity)
-// Read port: configurable 9/18/36 bit (this stub models 18-bit read)
+// Read port: configurable 9/18/36 bit
 // ============================================================
 module PDPW16KD #(
   parameter DATA_WIDTH_W = 36,
-  parameter DATA_WIDTH_R = 18,
+  parameter DATA_WIDTH_R = 36,
   parameter REGMODE      = "NOREG",
   parameter RESETMODE    = "SYNC",
+  parameter ASYNC_RESET_RELEASE = "SYNC",
   parameter GSR          = "ENABLED",
   parameter INIT_DATA    = "STATIC",
+  parameter CLKWMUX      = "CLKW",
+  parameter CLKRMUX      = "CLKR",
   parameter CSDECODE_W   = "0b000",
   parameter CSDECODE_R   = "0b000"
 ) (
-  // Write port
+  // Write port (no WEW in Yosys model; CEW acts as write enable)
   input  wire       CLKW,
   input  wire       CEW,
-  input  wire       RSTW,
-  input  wire       WEW,
   input  wire       CSW0, CSW1, CSW2,
   input  wire       ADW8, ADW7, ADW6, ADW5, ADW4, ADW3, ADW2, ADW1, ADW0,
+  input  wire       BE3, BE2, BE1, BE0, // byte enables
   input  wire       DI35, DI34, DI33, DI32, // parity
   input  wire       DI31, DI30, DI29, DI28, DI27, DI26, DI25, DI24,
   input  wire       DI23, DI22, DI21, DI20, DI19, DI18, DI17, DI16,
   input  wire       DI15, DI14, DI13, DI12, DI11, DI10, DI9,  DI8,
   input  wire       DI7,  DI6,  DI5,  DI4,  DI3,  DI2,  DI1,  DI0,
-  // Read port
+  // Read port (single RST shared between ports)
   input  wire       CLKR,
   input  wire       CER,
   input  wire       OCER,
-  input  wire       RSTR,
+  input  wire       RST,
   input  wire       CSR0, CSR1, CSR2,
   input  wire       ADR13, ADR12, ADR11, ADR10,
   input  wire       ADR9,  ADR8,  ADR7,  ADR6,
   input  wire       ADR5,  ADR4,  ADR3,  ADR2, ADR1, ADR0,
-  output wire       DO17, DO16,  // parity outputs
+  output wire       DO35, DO34, DO33, DO32, // parity outputs (36-bit read)
+  output wire       DO31, DO30, DO29, DO28, DO27, DO26, DO25, DO24,
+  output wire       DO23, DO22, DO21, DO20, DO19, DO18,
+  output wire       DO17, DO16,
   output wire       DO15, DO14, DO13, DO12, DO11, DO10, DO9,  DO8,
   output wire       DO7,  DO6,  DO5,  DO4,  DO3,  DO2,  DO1,  DO0
 );
-  // 512-entry x 32-bit behavioral model (ignoring parity bits)
-  reg [31:0] mem [0:511];
+  // 512-entry x 36-bit behavioral model (32 data + 4 parity)
+  reg [35:0] mem [0:511];
   integer i;
-  initial for (i = 0; i < 512; i++) mem[i] = 32'h0;
+  initial for (i = 0; i < 512; i++) mem[i] = 36'h0;
 
   wire [8:0]  waddr = {ADW8,ADW7,ADW6,ADW5,ADW4,ADW3,ADW2,ADW1,ADW0};
-  wire [31:0] wdata = {DI31,DI30,DI29,DI28,DI27,DI26,DI25,DI24,
+  wire [35:0] wdata = {DI35,DI34,DI33,DI32,
+                       DI31,DI30,DI29,DI28,DI27,DI26,DI25,DI24,
                        DI23,DI22,DI21,DI20,DI19,DI18,DI17,DI16,
                        DI15,DI14,DI13,DI12,DI11,DI10,DI9,DI8,
                        DI7,DI6,DI5,DI4,DI3,DI2,DI1,DI0};
 
+  // CEW is the write enable; byte enables gate individual byte lanes
   always_ff @(posedge CLKW)
-    if (WEW && CEW) mem[waddr] <= wdata;
+    if (CEW) begin
+      if (BE0) mem[waddr][ 8: 0] <= wdata[ 8: 0];
+      if (BE1) mem[waddr][17: 9] <= wdata[17: 9];
+      if (BE2) mem[waddr][26:18] <= wdata[26:18];
+      if (BE3) mem[waddr][35:27] <= wdata[35:27];
+    end
 
-  // Read port — for DATA_WIDTH_R=18, address is 10 bits, reads lower 16 bits
-  wire [9:0]  raddr = {ADR13,ADR12,ADR11,ADR10,ADR9,ADR8,ADR7,ADR6,ADR5,ADR4};
-  reg  [15:0] dout_r = '0;
+  // Read port address mapping depends on DATA_WIDTH_R:
+  //   36-bit: ADR13:ADR5 = 9-bit address (512 entries)
+  //   18-bit: ADR13:ADR4 = 10-bit address (1024 entries)
+  //    9-bit: ADR13:ADR3 = 11-bit address (2048 entries)
+  reg [35:0] dout_r = '0;
 
-  always_ff @(posedge CLKR)
-    if (CER) dout_r <= mem[raddr[9:1]][{raddr[0], 4'hF} -: 16]; // simplified
+  generate
+    if (DATA_WIDTH_R == 36) begin : gen_read_36
+      wire [8:0] raddr_36 = {ADR13,ADR12,ADR11,ADR10,ADR9,ADR8,ADR7,ADR6,ADR5};
+      always_ff @(posedge CLKR)
+        if (CER) dout_r <= mem[raddr_36];
+    end else begin : gen_read_18
+      wire [9:0] raddr_18 = {ADR13,ADR12,ADR11,ADR10,ADR9,ADR8,ADR7,ADR6,ADR5,ADR4};
+      always_ff @(posedge CLKR)
+        if (CER) dout_r[17:0] <= raddr_18[0] ? mem[raddr_18[9:1]][35:18]
+                                              : mem[raddr_18[9:1]][17:0];
+    end
+  endgenerate
 
-  // Simplified: just read 16-bit slice indexed by raddr
-  // For exact behavior, adjust based on DATA_WIDTH_R setting
-  always_ff @(posedge CLKR)
-    if (CER) dout_r <= raddr[0] ? mem[raddr[9:1]][31:16] : mem[raddr[9:1]][15:0];
-
-  assign DO17 = 1'b0; assign DO16 = 1'b0; // parity always 0 in sim
-  assign {DO15,DO14,DO13,DO12,DO11,DO10,DO9,DO8,
+  assign {DO35,DO34,DO33,DO32,
+          DO31,DO30,DO29,DO28,DO27,DO26,DO25,DO24,
+          DO23,DO22,DO21,DO20,DO19,DO18,
+          DO17,DO16,
+          DO15,DO14,DO13,DO12,DO11,DO10,DO9,DO8,
           DO7,DO6,DO5,DO4,DO3,DO2,DO1,DO0} = dout_r;
 endmodule
 
